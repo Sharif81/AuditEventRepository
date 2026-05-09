@@ -1,0 +1,111 @@
+CREATE TABLE AuditEvents
+(
+    EventId INT IDENTITY(1,1) NOT NULL
+        CONSTRAINT PK_AuditEvents PRIMARY KEY CLUSTERED,
+    OccurredUtc DATETIME2(3) NOT NULL,
+    Username NVARCHAR(50) NULL,
+    SourceIp VARCHAR(45) NOT NULL,
+    EventType VARCHAR(20) NOT NULL,
+    Outcome VARCHAR(10) NOT NULL,
+    [Message] NVARCHAR(400) NULL,
+    CreatedUtc DATETIME2(3) NOT NULL
+        CONSTRAINT DF_AuditEvents_CreatedUtc
+        DEFAULT SYSUTCDATETIME()
+);
+======================
+SELECT * FROM AuditEvents
+
+============================
+
+ALTER TABLE AuditEvents
+ADD CONSTRAINT CK_AuditEvents_EventType
+CHECK (EventType IN ('LOGIN', 'TOKEN_VALIDATION', 'PASSWORD_RESET'))
+
+----------
+ALTER TABLE AuditEvents
+ADD CONSTRAINT CK_AuditEvents_Outcome
+CHECK (Outcome IN ('SUCCESS', 'FAIL'))
+----------
+ALTER TABLE AuditEvents
+ADD CONSTRAINT CK_AuditEvents_Outcome
+CHECK (Outcome IN ('SUCCESS', 'FAIL'))
+---------------
+ALTER TABLE AuditEvents
+ADD CONSTRAINT CK_AuditEvents_SourceIpLength
+CHECK (LEN(SourceIp) BETWEEN 7 AND 45)
+--------------------------
+ALTER TABLE AuditEvents
+ADD CONSTRAINT CK_AuditEvents_MessageLength
+CHECK (Message IS NULL OR LEN(Message) <=400)
+-----------------------------
+
+
+ALTER PROCEDURE InsertUpdateAuditEvents
+@eventId INT,
+@occurredUtc DATETIME2(3),
+@username NVARCHAR(50) NULL,
+@sourceIP VARCHAR(45),
+@eventType VARCHAR(20),
+@outcome VARCHAR(10),
+@message VARCHAR(400) NULL,
+@createdUtc DATETIME2(3),
+@cmdType VARCHAR(10)
+AS
+BEGIN
+    IF @cmdType = 'NEW'
+    BEGIN
+        INSERT INTO AuditEvents (OccurredUtc, Username, SourceIp, EventType, Outcome, Message, CreatedUtc) 
+        VALUES (GETDATE(), @username, @sourceIP, @eventType, @outcome, @message, GETDATE())
+    END
+    ELSE IF @cmdType = 'UPDATE'
+    BEGIN
+        UPDATE AuditEvents
+        SET OccurredUtc = GETDATE(),
+        Username = @username,
+        SourceIp = @sourceIP,
+        EventType = @eventType,
+        Outcome = @outcome,
+        Message = @message,
+        CreatedUtc = GETDATE()
+        WHERE EventId = @eventId;
+    END
+END
+
+-------------------------------
+
+ALTER PROCEDURE GetAllAuditEvents
+@DisplayLength INT,
+@DisplayStart INT,
+@SortCol INT,
+@SortDir NVARCHAR(10),
+@Search NVARCHAR(255)
+AS
+--EXEC GetAllAuditEvents 10,0,0,'',''
+BEGIN
+    DECLARE @FirstRec INT, @LastRec INT
+    SET @FirstRec = @DisplayStart;
+    SET @LastRec = @DisplayStart + @DisplayLength;
+
+    WITH CTE_AuditEventSearch AS (
+        SELECT ROW_NUMBER() OVER (ORDER BY EventId ASC) AS RowNum,
+        COUNT(*) OVER() AS TotalCount,
+        EventId,
+        OccurredUtc,
+        Username,
+        SourceIp,
+        EventType,
+        Outcome,
+        Message,
+        CreatedUtc
+        FROM AuditEvents
+        WHERE ( @Search IS NULL 
+                OR OccurredUtc LIKE '%' +@Search+ '%'
+                OR Outcome LIKE '%' +@Search+ '%'
+                OR EventType LIKE '%' +@Search+ '%'
+                OR Username LIKE '%' +@Search+ '%'
+                OR SourceIp LIKE '%' +@Search+ '%'
+        )
+    )
+    SELECT * FROM CTE_AuditEventSearch
+    WHERE RowNum > @FirstRec and RowNum <=@LastRec
+END
